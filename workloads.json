@@ -1,0 +1,521 @@
+{
+ "apiVersion": "v1",
+ "kind": "List",
+ "items": [
+  {
+   "apiVersion": "v1",
+   "kind": "Namespace",
+   "metadata": {
+    "name": "frontend"
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Namespace",
+   "metadata": {
+    "name": "backend"
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Namespace",
+   "metadata": {
+    "name": "data"
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Namespace",
+   "metadata": {
+    "name": "dev"
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "ConfigMap",
+   "metadata": {
+    "name": "shop-html",
+    "namespace": "frontend"
+   },
+   "data": {
+    "index.html": "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>RandomShop</title>\n<style>\n:root{font:16px system-ui,sans-serif;color:#202b23;background:#f8f6ee;--forest:#213c2c;--line:#dbdfcf;--paper:#fffdf7}\n*{box-sizing:border-box}body{margin:0}.shell{max-width:1100px;margin:auto;padding:0 28px}\nheader{border-bottom:1px solid var(--line)}header .shell{height:70px;display:flex;align-items:center;justify-content:space-between}\n.brand{font-size:1.35rem;font-weight:850;letter-spacing:-.04em}header small{color:#576653}\n.hero{padding:72px 0 40px}h1{font-size:clamp(2.8rem,8vw,5.6rem);letter-spacing:-.075em;line-height:.96;margin:0 0 18px;max-width:12ch}\np{line-height:1.55} .hero p{color:#465647;max-width:48ch}\n.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:17px}\narticle{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:24px;display:flex;flex-direction:column;min-height:230px}\n.category{margin:0;color:#4d674c;font-size:.85rem;font-weight:750}\nh2{font-size:1.6rem;letter-spacing:-.045em;margin:.45rem 0 0}\narticle p{color:#465647} .buy{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:auto}\nbutton{border:0;padding:.72rem 1rem;border-radius:7px;background:var(--forest);color:white;font:inherit;font-weight:700;cursor:pointer}\nbutton:disabled{opacity:.65;cursor:wait}button:focus-visible{outline:3px solid #b0762e;outline-offset:4px}\n#status{margin:22px 0;min-height:48px;color:#305440;overflow-wrap:anywhere}#status.error{color:#a32b23}\n</style>\n<header><div class=\"shell\"><div class=\"brand\">RandomShop</div><small>Demo store · Mock payments</small></div></header>\n<main class=\"shell\">\n<section class=\"hero\"><h1>Gear for the good outdoors.</h1><p>Choose an item and place a demo order. Checkout uses a simulated payment gateway.</p></section>\n<section class=\"grid\" id=\"catalog\" aria-label=\"Products\"></section>\n<p id=\"status\" role=\"status\" aria-live=\"polite\">Loading catalog…</p>\n</main>\n<script>\nconst catalog=document.querySelector('#catalog'), status=document.querySelector('#status');\nconst money=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});\nfunction node(tag,text,cls){\n  const element=document.createElement(tag);\n  element.textContent=text||'';\n  if(cls) element.className=cls;\n  return element;\n}\nfunction show(message,error=false){\n  status.textContent=message;\n  status.className=error?'error':'';\n}\nasync function checkout(product,button){\n  button.disabled=true;\n  show('Placing order…');\n  try{\n    const response=await fetch('/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({product:product.id})});\n    const order=await response.json();\n    if(!response.ok) throw Error(order.error||'Order failed');\n    show('Order '+order.id.slice(0,8)+' confirmed · '+order.product+' · '+money.format(order.amount/100)+' · '+order.payment);\n  }catch(error){show(error.message,true);}\n  finally{button.disabled=false;}\n}\nfetch('/products').then(response=>{\n  if(!response.ok) throw Error('Catalog unavailable');\n  return response.json();\n}).then(data=>{\n  for(const product of data.products){\n    const card=node('article'), action=node('div','','buy');\n    const button=node('button','Place order');\n    button.setAttribute('aria-label','Order '+product.name);\n    button.onclick=()=>checkout(product,button);\n    action.append(node('strong',money.format(product.price/100)),button);\n    card.append(node('p',product.category,'category'),node('h2',product.name),node('p',product.detail),action);\n    catalog.append(card);\n  }\n  show('');\n}).catch(error=>show(error.message,true));\n</script>\n</html>"
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "ConfigMap",
+   "metadata": {
+    "name": "shop-nginx",
+    "namespace": "frontend"
+   },
+   "data": {
+    "default.conf": "server {\n    listen 8080;\n    root /usr/share/nginx/html;\n    index index.html;\n    server_tokens off;\n    proxy_http_version 1.1;\n    location = / { try_files /index.html =404; }\n    location = /healthz { return 200 \"ok\\n\"; }\n    location = /products { proxy_pass http://api.backend.svc.cluster.local:8080; }\n    location = /orders { proxy_pass http://api.backend.svc.cluster.local:8080; }\n    location / { return 404; }\n}"
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "ConfigMap",
+   "metadata": {
+    "name": "shop-api",
+    "namespace": "backend"
+   },
+   "data": {
+    "api.py": "import json\nimport os\nimport socket\nimport ssl\nimport uuid\nfrom http.server import BaseHTTPRequestHandler, ThreadingHTTPServer\nfrom urllib.request import Request, urlopen\n\nPRODUCTS = [\n    {\"id\": \"field-pack\", \"name\": \"Field Pack\", \"category\": \"Carry\", \"price\": 6400, \"detail\": \"A compact daypack with room for the essentials.\"},\n    {\"id\": \"steel-flask\", \"name\": \"Steel Flask\", \"category\": \"Hydrate\", \"price\": 2600, \"detail\": \"A double-wall bottle for coffee or cold water.\"},\n    {\"id\": \"camp-lantern\", \"name\": \"Camp Lantern\", \"category\": \"Light\", \"price\": 3900, \"detail\": \"A small rechargeable light with a warm glow.\"}\n]\nBY_ID = {item[\"id\"]: item for item in PRODUCTS}\nREDIS = \"redis.data.svc.cluster.local\"\nPAYMENTS = os.environ[\"PAYMENT_URL\"]\nTLS = ssl.create_default_context(cafile=\"/payment/payment.crt\")\n\ndef save_order(order):\n    fields = [b\"SET\", (\"randomshop:order:\" + order[\"id\"]).encode(), json.dumps(order).encode()]\n    command = b\"*3\\r\\n\" + b\"\".join(b\"$%d\\r\\n\" % len(field) + field + b\"\\r\\n\" for field in fields)\n    with socket.create_connection((REDIS, 6379), timeout=3) as connection:\n        connection.sendall(command)\n        with connection.makefile(\"rb\") as reply:\n            if reply.readline(128) != b\"+OK\\r\\n\":\n                raise OSError(\"Redis rejected the write\")\n\nclass API(BaseHTTPRequestHandler):\n    def respond(self, status, data):\n        body = json.dumps(data).encode()\n        self.send_response(status)\n        self.send_header(\"Content-Type\", \"application/json\")\n        self.send_header(\"Content-Length\", str(len(body)))\n        self.end_headers()\n        self.wfile.write(body)\n\n    def do_GET(self):\n        if self.path == \"/products\":\n            self.respond(200, {\"products\": PRODUCTS})\n        elif self.path == \"/healthz\":\n            self.respond(200, {\"status\": \"ready\"})\n        elif self.path == \"/admin\":\n            self.respond(200, {\"status\": \"mock admin endpoint\"})\n        else:\n            self.respond(404, {\"error\": \"Unknown route\"})\n\n    def do_POST(self):\n        if self.path != \"/orders\":\n            self.respond(404, {\"error\": \"Unknown route\"})\n            return\n        try:\n            length = int(self.headers.get(\"Content-Length\", \"0\"))\n            if not 0 < length <= 4096:\n                raise ValueError()\n            incoming = json.loads(self.rfile.read(length))\n            product = BY_ID[incoming[\"product\"]]\n        except (ValueError, KeyError, TypeError):\n            self.respond(400, {\"error\": \"Choose a product to order\"})\n            return\n        order = {\"id\": str(uuid.uuid4()), \"product\": product[\"name\"], \"amount\": product[\"price\"]}\n        try:\n            request = Request(PAYMENTS, data=json.dumps({\"order\": order[\"id\"], \"amount\": order[\"amount\"]}).encode(),\n                              headers={\"Content-Type\": \"application/json\"}, method=\"POST\")\n            with urlopen(request, context=TLS, timeout=4) as response:\n                payment = json.load(response)\n            if payment.get(\"status\") != \"approved\":\n                raise OSError(\"Mock gateway did not approve\")\n            order[\"payment\"] = payment[\"reference\"]\n            save_order(order)\n        except (OSError, KeyError, ValueError) as error:\n            self.log_error(\"Checkout failed: %s\", error)\n            self.respond(503, {\"error\": \"Checkout could not be completed\"})\n            return\n        self.respond(201, order)\n\nThreadingHTTPServer((\"0.0.0.0\", 8080), API).serve_forever()\n"
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "PersistentVolumeClaim",
+   "metadata": {
+    "name": "randomshop-orders",
+    "namespace": "data"
+   },
+   "spec": {
+    "accessModes": [
+     "ReadWriteOnce"
+    ],
+    "storageClassName": "local-path",
+    "resources": {
+     "requests": {
+      "storage": "256Mi"
+     }
+    }
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Service",
+   "metadata": {
+    "name": "redis",
+    "namespace": "data"
+   },
+   "spec": {
+    "selector": {
+     "app": "redis"
+    },
+    "ports": [
+     {
+      "name": "redis",
+      "port": 6379,
+      "targetPort": 6379
+     }
+    ]
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Service",
+   "metadata": {
+    "name": "api",
+    "namespace": "backend"
+   },
+   "spec": {
+    "selector": {
+     "app": "api"
+    },
+    "ports": [
+     {
+      "name": "http",
+      "port": 8080,
+      "targetPort": 8080
+     }
+    ]
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Service",
+   "metadata": {
+    "name": "web",
+    "namespace": "frontend"
+   },
+   "spec": {
+    "selector": {
+     "app": "web"
+    },
+    "ports": [
+     {
+      "name": "http",
+      "port": 8080,
+      "targetPort": 8080
+     }
+    ]
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "ServiceAccount",
+   "metadata": {
+    "name": "redis",
+    "namespace": "data"
+   },
+   "automountServiceAccountToken": false
+  },
+  {
+   "apiVersion": "apps/v1",
+   "kind": "Deployment",
+   "metadata": {
+    "name": "redis",
+    "namespace": "data"
+   },
+   "spec": {
+    "replicas": 1,
+    "strategy": {
+     "type": "Recreate"
+    },
+    "selector": {
+     "matchLabels": {
+      "app": "redis"
+     }
+    },
+    "template": {
+     "metadata": {
+      "labels": {
+       "app": "redis"
+      }
+     },
+     "spec": {
+      "serviceAccountName": "redis",
+      "automountServiceAccountToken": false,
+      "containers": [
+       {
+        "name": "redis",
+        "image": "redis:7.4-alpine",
+        "args": [
+         "redis-server",
+         "--appendonly",
+         "yes",
+         "--save",
+         ""
+        ],
+        "volumeMounts": [
+         {
+          "name": "orders",
+          "mountPath": "/data",
+          "readOnly": false
+         }
+        ],
+        "readinessProbe": {
+         "exec": {
+          "command": [
+           "redis-cli",
+           "PING"
+          ]
+         },
+         "periodSeconds": 4
+        },
+        "resources": {
+         "requests": {
+          "cpu": "25m",
+          "memory": "24Mi"
+         },
+         "limits": {
+          "memory": "160Mi"
+         }
+        }
+       }
+      ],
+      "volumes": [
+       {
+        "name": "orders",
+        "persistentVolumeClaim": {
+         "claimName": "randomshop-orders"
+        }
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "ServiceAccount",
+   "metadata": {
+    "name": "api",
+    "namespace": "backend"
+   },
+   "automountServiceAccountToken": false
+  },
+  {
+   "apiVersion": "apps/v1",
+   "kind": "Deployment",
+   "metadata": {
+    "name": "api",
+    "namespace": "backend"
+   },
+   "spec": {
+    "replicas": 1,
+    "selector": {
+     "matchLabels": {
+      "app": "api"
+     }
+    },
+    "template": {
+     "metadata": {
+      "labels": {
+       "app": "api"
+      }
+     },
+     "spec": {
+      "serviceAccountName": "api",
+      "automountServiceAccountToken": false,
+      "containers": [
+       {
+        "name": "api",
+        "image": "python:3.13-slim",
+        "command": [
+         "python",
+         "-u",
+         "/app/api.py"
+        ],
+        "env": [
+         {
+          "name": "PAYMENT_URL",
+          "value": "https://payments.randomshop.test/charge"
+         }
+        ],
+        "volumeMounts": [
+         {
+          "name": "shop-api",
+          "mountPath": "/app",
+          "readOnly": true
+         },
+         {
+          "name": "payment-trust",
+          "mountPath": "/payment",
+          "readOnly": true
+         }
+        ],
+        "readinessProbe": {
+         "httpGet": {
+          "path": "/healthz",
+          "port": 8080
+         },
+         "periodSeconds": 4
+        },
+        "resources": {
+         "requests": {
+          "cpu": "25m",
+          "memory": "24Mi"
+         },
+         "limits": {
+          "memory": "160Mi"
+         }
+        }
+       }
+      ],
+      "volumes": [
+       {
+        "name": "shop-api",
+        "configMap": {
+         "name": "shop-api"
+        }
+       },
+       {
+        "name": "payment-trust",
+        "configMap": {
+         "name": "payment-trust"
+        }
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "ServiceAccount",
+   "metadata": {
+    "name": "web",
+    "namespace": "frontend"
+   },
+   "automountServiceAccountToken": false
+  },
+  {
+   "apiVersion": "apps/v1",
+   "kind": "Deployment",
+   "metadata": {
+    "name": "web",
+    "namespace": "frontend"
+   },
+   "spec": {
+    "replicas": 1,
+    "selector": {
+     "matchLabels": {
+      "app": "web"
+     }
+    },
+    "template": {
+     "metadata": {
+      "labels": {
+       "app": "web"
+      }
+     },
+     "spec": {
+      "serviceAccountName": "web",
+      "automountServiceAccountToken": false,
+      "containers": [
+       {
+        "name": "web",
+        "image": "nginx:1.28-alpine",
+        "volumeMounts": [
+         {
+          "name": "shop-html",
+          "mountPath": "/usr/share/nginx/html",
+          "readOnly": true
+         },
+         {
+          "name": "shop-nginx",
+          "mountPath": "/etc/nginx/conf.d",
+          "readOnly": true
+         }
+        ],
+        "readinessProbe": {
+         "httpGet": {
+          "path": "/healthz",
+          "port": 8080
+         },
+         "periodSeconds": 4
+        },
+        "resources": {
+         "requests": {
+          "cpu": "25m",
+          "memory": "24Mi"
+         },
+         "limits": {
+          "memory": "160Mi"
+         }
+        }
+       }
+      ],
+      "volumes": [
+       {
+        "name": "shop-html",
+        "configMap": {
+         "name": "shop-html"
+        }
+       },
+       {
+        "name": "shop-nginx",
+        "configMap": {
+         "name": "shop-nginx"
+        }
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "ServiceAccount",
+   "metadata": {
+    "name": "test-client",
+    "namespace": "dev"
+   },
+   "automountServiceAccountToken": false
+  },
+  {
+   "apiVersion": "apps/v1",
+   "kind": "Deployment",
+   "metadata": {
+    "name": "test-client",
+    "namespace": "dev"
+   },
+   "spec": {
+    "replicas": 1,
+    "selector": {
+     "matchLabels": {
+      "app": "test-client"
+     }
+    },
+    "template": {
+     "metadata": {
+      "labels": {
+       "app": "test-client"
+      }
+     },
+     "spec": {
+      "serviceAccountName": "test-client",
+      "automountServiceAccountToken": false,
+      "containers": [
+       {
+        "name": "test-client",
+        "image": "python:3.13-slim",
+        "command": [
+         "sleep",
+         "infinity"
+        ],
+        "resources": {
+         "requests": {
+          "cpu": "25m",
+          "memory": "24Mi"
+         },
+         "limits": {
+          "memory": "160Mi"
+         }
+        }
+       }
+      ],
+      "volumes": []
+     }
+    }
+   }
+  },
+  {
+   "apiVersion": "networking.k8s.io/v1",
+   "kind": "Ingress",
+   "metadata": {
+    "name": "randomshop",
+    "namespace": "frontend"
+   },
+   "spec": {
+    "ingressClassName": "traefik",
+    "rules": [
+     {
+      "http": {
+       "paths": [
+        {
+         "path": "/",
+         "pathType": "Exact",
+         "backend": {
+          "service": {
+           "name": "web",
+           "port": {
+            "number": 8080
+           }
+          }
+         }
+        },
+        {
+         "path": "/products",
+         "pathType": "Exact",
+         "backend": {
+          "service": {
+           "name": "web",
+           "port": {
+            "number": 8080
+           }
+          }
+         }
+        },
+        {
+         "path": "/orders",
+         "pathType": "Exact",
+         "backend": {
+          "service": {
+           "name": "web",
+           "port": {
+            "number": 8080
+           }
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

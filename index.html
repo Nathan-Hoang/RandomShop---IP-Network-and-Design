@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RandomShop</title>
+<style>
+:root{font:16px system-ui,sans-serif;color:#202b23;background:#f8f6ee;--forest:#213c2c;--line:#dbdfcf;--paper:#fffdf7}
+*{box-sizing:border-box}body{margin:0}.shell{max-width:1100px;margin:auto;padding:0 28px}
+header{border-bottom:1px solid var(--line)}header .shell{height:70px;display:flex;align-items:center;justify-content:space-between}
+.brand{font-size:1.35rem;font-weight:850;letter-spacing:-.04em}header small{color:#576653}
+.hero{padding:72px 0 40px}h1{font-size:clamp(2.8rem,8vw,5.6rem);letter-spacing:-.075em;line-height:.96;margin:0 0 18px;max-width:12ch}
+p{line-height:1.55} .hero p{color:#465647;max-width:48ch}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:17px}
+article{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:24px;display:flex;flex-direction:column;min-height:230px}
+.category{margin:0;color:#4d674c;font-size:.85rem;font-weight:750}
+h2{font-size:1.6rem;letter-spacing:-.045em;margin:.45rem 0 0}
+article p{color:#465647} .buy{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:auto}
+button{border:0;padding:.72rem 1rem;border-radius:7px;background:var(--forest);color:white;font:inherit;font-weight:700;cursor:pointer}
+button:disabled{opacity:.65;cursor:wait}button:focus-visible{outline:3px solid #b0762e;outline-offset:4px}
+#status{margin:22px 0;min-height:48px;color:#305440;overflow-wrap:anywhere}#status.error{color:#a32b23}
+</style>
+<header><div class="shell"><div class="brand">RandomShop</div><small>Demo store · Mock payments</small></div></header>
+<main class="shell">
+<section class="hero"><h1>Gear for the good outdoors.</h1><p>Choose an item and place a demo order. Checkout uses a simulated payment gateway.</p></section>
+<section class="grid" id="catalog" aria-label="Products"></section>
+<p id="status" role="status" aria-live="polite">Loading catalog…</p>
+</main>
+<script>
+const catalog=document.querySelector('#catalog'), status=document.querySelector('#status');
+const money=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
+function node(tag,text,cls){
+  const element=document.createElement(tag);
+  element.textContent=text||'';
+  if(cls) element.className=cls;
+  return element;
+}
+function show(message,error=false){
+  status.textContent=message;
+  status.className=error?'error':'';
+}
+async function checkout(product,button){
+  button.disabled=true;
+  show('Placing order…');
+  try{
+    const response=await fetch('/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({product:product.id})});
+    const order=await response.json();
+    if(!response.ok) throw Error(order.error||'Order failed');
+    show('Order '+order.id.slice(0,8)+' confirmed · '+order.product+' · '+money.format(order.amount/100)+' · '+order.payment);
+  }catch(error){show(error.message,true);}
+  finally{button.disabled=false;}
+}
+fetch('/products').then(response=>{
+  if(!response.ok) throw Error('Catalog unavailable');
+  return response.json();
+}).then(data=>{
+  for(const product of data.products){
+    const card=node('article'), action=node('div','','buy');
+    const button=node('button','Place order');
+    button.setAttribute('aria-label','Order '+product.name);
+    button.onclick=()=>checkout(product,button);
+    action.append(node('strong',money.format(product.price/100)),button);
+    card.append(node('p',product.category,'category'),node('h2',product.name),node('p',product.detail),action);
+    catalog.append(card);
+  }
+  show('');
+}).catch(error=>show(error.message,true));
+</script>
+</html>

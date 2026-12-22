@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  namespace: kube-system
+  name: coredns-custom
+data:
+  randomshop.server: |
+    randomshop.test:53 {
+        errors
+        hosts {
+            198.18.42.2 payments.randomshop.test
+            198.18.42.3 other.randomshop.test
+        }
+    }

@@ -1,0 +1,13 @@
+[Unit]
+Description=RandomShop isolated lab payment mock
+After=network.target
+
+[Service]
+Type=simple
+ExecStartPre=/opt/randomshop/payment-net.sh
+ExecStart=/usr/bin/ip netns exec randomshop-pay /usr/bin/python3 -u /opt/randomshop/payment.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

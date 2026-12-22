@@ -1,0 +1,12 @@
+[Unit]
+Description=Hubble UI local port forward
+After=k3s.service
+Wants=k3s.service
+
+[Service]
+ExecStart=/usr/local/bin/k3s kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml -n kube-system port-forward --address 127.0.0.1 svc/hubble-ui 12000:80
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

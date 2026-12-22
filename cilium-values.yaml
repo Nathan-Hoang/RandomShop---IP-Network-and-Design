@@ -1,0 +1,19 @@
+kubeProxyReplacement: false
+routingMode: tunnel
+tunnelProtocol: vxlan
+enableIPv4Masquerade: true
+l7Proxy: true
+operator:
+  replicas: 1
+ipam:
+  mode: cluster-pool
+  operator:
+    clusterPoolIPv4PodCIDRList:
+      - 10.42.0.0/16
+    clusterPoolIPv4MaskSize: 24
+hubble:
+  enabled: true
+  relay:
+    enabled: true
+  ui:
+    enabled: true

@@ -1,0 +1,12 @@
+*.key
+*.crt
+*.pem
+*.kubeconfig
+kubeconfig*
+k3s.yaml
+.env
+__pycache__/
+*.pyc
+node-token
+server-token
+orders/
