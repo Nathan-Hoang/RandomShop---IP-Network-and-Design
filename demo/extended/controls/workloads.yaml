@@ -1,0 +1,82 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: randomshop-controls
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: inventory
+  namespace: randomshop-controls
+  labels: {app: inventory}
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: fixture
+      image: python:3.13-slim
+      command: [python3, -m, http.server, '8080', --directory, /tmp]
+      ports: [{name: http, containerPort: 8080}]
+      readinessProbe:
+        httpGet: {path: /, port: http}
+      resources:
+        requests: {cpu: 10m, memory: 32Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: inventory
+  namespace: randomshop-controls
+spec:
+  selector: {app: inventory}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: inventory-worker
+  namespace: randomshop-controls
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: inventory-worker
+  namespace: randomshop-controls
+  labels: {app: inventory-worker, role: probe}
+spec:
+  serviceAccountName: inventory-worker
+  containers:
+    - name: probe
+      image: python:3.13-slim
+      command: [sleep, infinity]
+      resources:
+        requests: {cpu: 10m, memory: 32Mi}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: dev-probe
+  namespace: randomshop-controls
+  labels: {app: dev-probe, role: probe}
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: probe
+      image: python:3.13-slim
+      command: [sleep, infinity]
+      resources:
+        requests: {cpu: 10m, memory: 32Mi}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: egress-probe
+  namespace: randomshop-controls
+  labels: {app: egress-probe}
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: probe
+      image: python:3.13-slim
+      command: [sleep, infinity]
+      resources:
+        requests: {cpu: 10m, memory: 32Mi}

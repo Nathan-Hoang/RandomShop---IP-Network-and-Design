@@ -1,0 +1,249 @@
+RANDOMSHOP / FIVE THREAT SCENARIOS
+Manual video and screenshot runbook for log-src-linux
+
+This runbook covers the five scenarios in the extended K3s and Cilium lab.
+Paste only the lines between BEGIN and END in each block. Run each block
+separately so the command and its result are visible on camera.
+
+PREPARE BEFORE RECORDING
+========================================================================
+
+1. Record the VMware display or the Ubuntu desktop. Show the terminal full
+   screen with the text large enough to read. Keep this file open outside the
+   captured window, such as in Windows Notepad on a second monitor.
+2. At each CAPTURE cue, leave a clean frame on screen for 3–5 seconds. Use
+   your recorder's screenshot shortcut if configured. Otherwise note the
+   video timestamp and export that frame from the same recording afterward.
+   Use the filenames at the cues. You can capture all the stills in one run.
+3. Paste the preparation block before recording so any sudo prompt stays off
+   camera. Use the same Bash terminal for the remaining blocks. If output
+   scrolls past the command, scroll back with the result still in view.
+
+BEGIN BASH
+cd demo/extended
+sudo -v
+k() { sudo k3s kubectl "$@"; }
+d() { k -n randomshop-demo "$@"; }
+NODE_IP=$(k get nodes -o 'jsonpath={.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+SHOP="http://$NODE_IP:30081"
+req() { curl -sS --max-time 8 -o /dev/null -w 'HTTP %{http_code}\n' "$SHOP/$1"; }
+probe() { printf '%s -> %s: ' "$1" "$2"; bash controls/probe.sh "$1" "$2"; }
+obs() { k -n kube-system exec ds/cilium -c cilium-agent -- hubble observe --server unix:///var/run/cilium/hubble.sock "$@"; }
+ops_admin() { d exec deploy/operations -c probe -- python3 -c 'import urllib.request; print("HTTP", urllib.request.urlopen("http://api:8080/admin", timeout=5).status)'; }
+k -n randomshop-controls get pods
+printf 'Storefront products: '; req products
+printf 'Storefront admin: '; req admin
+END BASH
+
+Before recording the probes, confirm all four controls pods are ready. The
+storefront preflight should show products 200 and admin 403. A 503 here is a
+  lab health issue. Resolve it before starting the video.
+
+Arrange these browser tabs before recording:
+  Shop     http://<VM_IP>:30081/ (use NODE_IP from the preparation block)
+  Hubble   http://127.0.0.1:12000/ (select randomshop-controls or randomshop-demo)
+  Grafana  http://127.0.0.1:13000/d/randomshop-lab/randomshop-security-demo
+
+If the browser is on Windows, run this in a separate terminal and keep it open:
+
+BEGIN BASH
+ssh -N -L 12000:127.0.0.1:12000 -L 13000:127.0.0.1:13000 VM_USER@VM_IP
+END BASH
+
+Opening line:
+  “I’ll show how five controls behave on the same K3s cluster. For each case,
+  we’ll compare a baseline with the evidence after the control is in place.”
+
+1 / NETWORK SERVICE DISCOVERY CONTAINMENT  (ATT&CK T1046)
+========================================================================
+
+BASELINE. Both named clients can reach the inventory fixture.
+
+BEGIN BASH
+clear; echo '01A / Inventory reachability baseline'
+k apply -f controls/inventory-baseline.yaml
+probe dev-probe inventory
+probe inventory-worker inventory
+END BASH
+
+Expected: HTTP 200 from each client.
+CAPTURE 01A-discovery-baseline.png with both 200s in frame.
+
+MITIGATION. Restrict inventory ingress to the worker.
+
+BEGIN BASH
+clear; echo '01B / Cilium inventory policy'
+k apply -f controls/inventory-restricted.yaml
+probe dev-probe inventory
+probe inventory-worker inventory
+obs --from-pod randomshop-controls/dev-probe --type policy-verdict --last 16 | grep 'inventory:8080' | tail -3
+END BASH
+
+Expected: the dev probe times out, the worker gets 200, and Hubble shows
+INGRESS DENIED for the dev probe. If policy has not propagated, repeat the
+two probes after a brief pause.
+CAPTURE 01B-discovery-mitigation.png with the timeout, 200, and Hubble verdict.
+Say: “Cilium limits which workload identities can reach this known service.”
+
+2 / OUTBOUND CHANNEL CONTAINMENT  (ATT&CK T1048)
+========================================================================
+
+BASELINE. Both mock destinations accept a TCP connection from the probe.
+
+BEGIN BASH
+clear; echo '02A / Outbound reachability baseline'
+k apply -f controls/egress-baseline.yaml
+probe egress-probe approved
+probe egress-probe alternate
+END BASH
+
+Expected: TCP connects to both 198.18.43.2:443 and 198.18.43.3:443.
+CAPTURE 02A-egress-baseline.png with both results in frame.
+
+MITIGATION. Restrict this probe's outbound policy to the approved destination.
+
+BEGIN BASH
+clear; echo '02B / Cilium egress allowlist'
+k apply -f controls/egress-restricted.yaml
+probe egress-probe alternate
+probe egress-probe approved
+obs --from-pod randomshop-controls/egress-probe --type policy-verdict --last 16 | grep '198.18.43.' | tail -5
+END BASH
+
+Expected: the alternate destination times out, the approved one connects,
+and Hubble shows the denied outbound attempt. If both still connect just
+after applying, wait briefly and repeat the two probes.
+CAPTURE 02B-egress-mitigation.png with the timeout, connection, and verdict.
+Say: “We checked whether a connection could leave the workload. The Cilium
+rule blocks the unapproved destination. The probe sends no application data.”
+
+3 / TLS DEFENSE AGAINST DNS MISDIRECTION  (T1557 CONTEXT / CAPEC-142)
+========================================================================
+
+BASELINE. Show the approved payment name, successful checkout, and flow.
+The 198.18.43.2 lookup is the normal DNS answer for this comparison.
+
+BEGIN BASH
+clear; echo '03A / Approved payment checkout'
+d exec deploy/api -c api -- python3 -c 'import socket; print("Payment DNS:", socket.gethostbyname("approved.payment-demo.test"))'
+curl -sS --max-time 12 -o /dev/null -w 'Checkout HTTP %{http_code}\n' -H 'Content-Type: application/json' -d '{"product":"field-pack"}' "$SHOP/orders"
+obs --to-ip 198.18.43.2 --last 8 | grep -E 'ALLOWED|FORWARDED' | tail -2
+END BASH
+
+Expected: DNS returns 198.18.43.2, checkout returns 201, and Hubble shows
+the payment flow. Confirm the source is the demo API.
+CAPTURE 03A-payment-baseline.png with the DNS result, 201, and flow.
+
+MITIGATION CHECK. From the VM host, point a separate client at the alternate
+mock while asking TLS to verify the approved hostname. curl --resolve overrides
+the address for that one request. The DNS cache and resolver keep the approved
+record. This demonstrates TLS rejection under forced redirection. The case 2
+egress allowlist selects the egress-probe Pod and the API uses its own FQDN rule.
+
+BEGIN BASH
+clear; echo '03B / Reject the alternate mock certificate'
+sudo curl -sS --max-time 8 --cacert /opt/randomshop-extended/approved.crt --resolve approved.payment-demo.test:443:198.18.43.3 https://approved.payment-demo.test/ -o /dev/null
+printf 'curl exit: %s\n' "$?"
+END BASH
+
+Expected: certificate hostname mismatch and curl exit 60.
+CAPTURE 03B-payment-tls.png with the certificate error and exit code.
+Say: “The approved DNS answer gave us a working checkout. I then directed a
+separate VM client to the alternate IP for one request. TLS rejected its
+certificate when the client checked the approved payment hostname.”
+
+4 / ADMIN FUNCTION AUTHORIZATION  (OWASP API5:2023)
+========================================================================
+
+BASELINE. Establish permitted operations and storefront behavior with the
+policy active. Show each caller on its intended route.
+
+BEGIN BASH
+clear; echo '04A / Normal authorized requests'
+printf 'Operations GET /admin: '; ops_admin
+printf 'Storefront GET /products: '; req products
+END BASH
+
+Expected: HTTP 200 for both.
+CAPTURE 04A-admin-baseline.png with the two allowed requests.
+
+MITIGATION CHECK. Show the active Cilium rule and use the same admin route
+from both workloads.
+
+BEGIN BASH
+clear; echo '04B / Same route, different workload identities'
+d get cnp api -o jsonpath='{range .spec.ingress[*]}{.fromEndpoints[*].matchLabels.io\.cilium\.k8s\.policy\.serviceaccount}{" "}{.toPorts[*].rules.http[*].path}{"\n"}{end}'
+printf 'Storefront GET /admin: '; req admin
+printf 'Operations GET /admin: '; ops_admin
+END BASH
+
+Expected: storefront 403, operations 200.
+CAPTURE 04B-admin-mitigation.png with the policy and both statuses.
+Say: “Cilium selects each caller by its Kubernetes service account. Its Envoy
+proxy checks the HTTP method and path and allows operations to use /admin.”
+
+5 / CATALOG REQUEST QUOTA  (OWASP API4:2023)
+========================================================================
+
+BASELINE. Remove the temporary catalog quota and send 20 sequential requests.
+Use the same request count and route in the mitigation stage.
+
+BEGIN BASH
+clear; echo '05A / Catalog with the quota removed'
+d apply -f catalog-baseline.yaml
+d delete -f catalog-rate-limit.yaml --ignore-not-found
+for n in {1..20}; do printf 'GET /products #%s: ' "$n"; req products; done
+END BASH
+
+Expected: 20 HTTP 200 responses. With the quota disabled, all 20 requests pass,
+including those beyond the later two-token limit.
+If a previous run still returns 429 just after removal, wait a few seconds
+for the change to propagate and repeat the 20 requests. Keep the storefront
+browser tab idle in both stages so only your terminal requests affect the test.
+CAPTURE 05A-catalog-baseline.png with the HTTP 200 responses.
+
+MITIGATION. Bind the Cilium Envoy quota listener to the catalog Service.
+
+BEGIN BASH
+clear; echo '05B / Envoy local quota'
+d apply -f catalog-rate-limit.yaml
+END BASH
+
+The pause gives the policy time to propagate and the bucket time to refill.
+
+BEGIN BASH
+sleep 17
+for n in {1..20}; do printf 'GET /products #%s: ' "$n"; req products; done
+sleep 16
+printf 'After refill: '; req products
+END BASH
+
+Expected with a full bucket and no refill during the sequence: two HTTP 200
+responses followed by 18 HTTP 429 responses. The separate request after refill
+should return 200. If a refill occurs during the sequence, additional requests
+can succeed. This demonstrates HTTP quota enforcement with a bounded test.
+CAPTURE 05B-catalog-mitigation.png with the statuses and the refill result.
+
+Keep recording and switch to Grafana. Open “Envoy local rate-limit rejections
+(last minute)". Use a time range that includes your 20 requests. Wait for
+the Prometheus scrape if the line has not updated. Zoom to the test window
+so the rise is readable, then hold a clean frame.
+CAPTURE 05C-catalog-grafana.png with the panel title, time axis, and increase.
+Say: “Envoy returned 429 after the local quota was used. Prometheus collected
+the rejection metric, and Grafana shows when the rejections occurred.”
+
+RESET / ALSO USE THIS IF YOU STOP MID-RECORDING
+========================================================================
+
+BEGIN BASH
+k apply -f controls/inventory-restricted.yaml -f controls/egress-restricted.yaml
+d apply -f catalog-baseline.yaml
+d delete -f catalog-rate-limit.yaml --ignore-not-found
+printf 'Storefront products: '; req products
+printf 'Storefront admin: '; req admin
+END BASH
+
+Expected final state: inventory and outbound egress restricted, admin
+protected, and the temporary quota removed. The commands leave payment DNS on
+the approved answer. Download or copy your video and check the ten stills
+plus the Grafana panel before closing the recorder.

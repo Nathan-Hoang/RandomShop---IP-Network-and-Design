@@ -1,0 +1,13 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: inventory-reachability
+  namespace: randomshop-controls
+spec:
+  endpointSelector:
+    matchLabels: {app: inventory}
+  ingress:
+    - fromEndpoints:
+        - matchLabels: {role: probe}
+      toPorts:
+        - ports: [{port: '8080', protocol: TCP}]

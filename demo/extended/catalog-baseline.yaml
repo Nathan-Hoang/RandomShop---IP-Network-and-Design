@@ -1,0 +1,23 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: catalog
+  namespace: randomshop-demo
+spec:
+  endpointSelector:
+    matchLabels: {app: catalog}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app: web
+            'k8s:io.kubernetes.pod.namespace': randomshop-demo
+            io.cilium.k8s.policy.serviceaccount: web
+      toPorts:
+        - ports: [{port: '8080', protocol: TCP}]
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s-app: kube-dns
+            'k8s:io.kubernetes.pod.namespace': kube-system
+      toPorts:
+        - ports: [{port: '53', protocol: ANY}]

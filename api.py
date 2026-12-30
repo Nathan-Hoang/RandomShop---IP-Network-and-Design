@@ -15,6 +15,12 @@ BY_ID = {item["id"]: item for item in PRODUCTS}
 REDIS = "redis.data.svc.cluster.local"
 PAYMENTS = os.environ["PAYMENT_URL"]
 TLS = ssl.create_default_context(cafile="/payment/payment.crt")
+ADMIN_DEMO = {
+    "demo": True,
+    "warehouse": "Demo North",
+    "pending_shipments": 12,
+    "stock_review": ["field-pack"],
+}
 
 def save_order(order):
     fields = [b"SET", ("randomshop:order:" + order["id"]).encode(), json.dumps(order).encode()]
@@ -40,7 +46,7 @@ class API(BaseHTTPRequestHandler):
         elif self.path == "/healthz":
             self.respond(200, {"status": "ready"})
         elif self.path == "/admin":
-            self.respond(200, {"status": "mock admin endpoint"})
+            self.respond(200, ADMIN_DEMO)
         else:
             self.respond(404, {"error": "Unknown route"})
 

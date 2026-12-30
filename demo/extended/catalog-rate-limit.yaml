@@ -1,0 +1,47 @@
+apiVersion: cilium.io/v2
+kind: CiliumEnvoyConfig
+metadata:
+  name: randomshop-catalog-quota
+  namespace: randomshop-demo
+spec:
+  services:
+    - name: catalog
+      namespace: randomshop-demo
+  resources:
+    - '@type': type.googleapis.com/envoy.config.listener.v3.Listener
+      name: catalog-quota
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: randomshop_catalog
+                route_config:
+                  name: catalog-route
+                  virtual_hosts:
+                    - name: catalog
+                      domains: ['*']
+                      routes:
+                        - match: {prefix: /}
+                          route: {cluster: randomshop-demo/catalog}
+                use_remote_address: true
+                skip_xff_append: true
+                http_filters:
+                  - name: envoy.filters.http.local_ratelimit
+                    typed_config:
+                      '@type': type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit
+                      stat_prefix: randomshop_catalog
+                      token_bucket:
+                        max_tokens: 2
+                        tokens_per_fill: 2
+                        fill_interval: 15s
+                      filter_enabled: {default_value: {numerator: 100, denominator: HUNDRED}}
+                      filter_enforced: {default_value: {numerator: 100, denominator: HUNDRED}}
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      '@type': type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+    - '@type': type.googleapis.com/envoy.config.cluster.v3.Cluster
+      name: randomshop-demo/catalog
+      type: EDS
+      connect_timeout: 3s
+      lb_policy: ROUND_ROBIN

@@ -1,0 +1,5 @@
+hubble:
+  metrics:
+    enabled:
+      - flow:labelsContext=source_namespace,destination_namespace
+      - drop:labelsContext=source_namespace,destination_namespace

@@ -4,6 +4,9 @@ set -euo pipefail
 repo_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 install_dir=/opt/randomshop
 k3s_config=/etc/rancher/k3s/config.yaml
+proxy_config=99-randomshop-cilium-kube-proxy.yaml
+proxy_source="$repo_dir/k3s-config.d/$proxy_config"
+proxy_destination="${k3s_config}.d/$proxy_config"
 k3s_bin=/usr/local/bin/k3s
 export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 k3s_version=v1.36.5+k3s1
@@ -26,6 +29,10 @@ if [[ -f "$install_dir/.cluster-owned" ]]; then
     printf 'The installed K3s config differs from the repository config.\n' >&2
     exit 1
   }
+  cmp -s "$proxy_source" "$proxy_destination" || {
+    printf 'This release expects Cilium Service forwarding. Use a fresh VM for this installer if your existing lab still runs kube-proxy.\n' >&2
+    exit 1
+  }
 else
   if command -v k3s >/dev/null || [[ -e "$k3s_bin" || -e "$k3s_config" || -e /var/lib/rancher/k3s || -e "$install_dir" ]]; then
     printf 'An existing K3s or RandomShop installation was found. Use a clean VM.\n' >&2
@@ -36,7 +43,7 @@ import ipaddress
 import json
 import subprocess
 
-networks = [ipaddress.ip_network(cidr) for cidr in ("10.42.0.0/16", "10.43.0.0/16", "198.18.42.0/29")]
+networks = [ipaddress.ip_network(cidr) for cidr in ("10.42.0.0/16", "10.43.0.0/16", "198.18.42.0/29", "198.18.43.0/29")]
 routes = json.loads(subprocess.check_output(["ip", "-j", "-4", "route", "show", "table", "main"]))
 for route in routes:
     destination = route.get("dst", "default")
@@ -47,6 +54,7 @@ for route in routes:
         raise SystemExit(f"Existing route {subnet} overlaps the lab address plan")
 PY
   install -D -m 0644 "$repo_dir/k3s-config.yaml" "$k3s_config"
+  install -D -m 0644 "$proxy_source" "$proxy_destination"
   install -d -m 0755 "$install_dir"
   touch "$install_dir/.cluster-owned"
 fi
@@ -82,9 +90,21 @@ for ((attempt=1; attempt<=60; attempt++)); do
 done
 "$k3s_bin" kubectl get --raw=/readyz >/dev/null
 
+for ((attempt=1; attempt<=60; attempt++)); do
+  node_ip=$("$k3s_bin" kubectl get nodes -o 'jsonpath={.items[*].status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null || true)
+  [[ -n "$node_ip" ]] && break
+  sleep 2
+done
+if [[ -z "$node_ip" || "$node_ip" == *' '* ]]; then
+  printf 'Expected one K3s node with an internal IP before installing Cilium.\n' >&2
+  exit 1
+fi
+
 "$helm" upgrade --install cilium cilium \
   --repo https://helm.cilium.io/ --version "$cilium_version" \
-  --namespace kube-system --values "$repo_dir/cilium-values.yaml" --wait --timeout 10m
+  --namespace kube-system --values "$repo_dir/cilium-values.yaml" \
+  --values "$repo_dir/demo/extended/hubble-metrics.yaml" \
+  --set-string "k8sServiceHost=$node_ip" --set k8sServicePort=6443 --wait --timeout 10m
 "$k3s_bin" kubectl wait --for=condition=Ready node --all --timeout=180s
 
 install -m 0755 "$repo_dir/payment-net.sh" "$install_dir/payment-net.sh"

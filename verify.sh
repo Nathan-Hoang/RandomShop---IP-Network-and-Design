@@ -17,7 +17,7 @@ catalog=$(curl -fsS --retry 8 --retry-delay 2 --max-time 8 "$shop_url/products")
 product=$(python3 -c 'import json,sys; items=json.load(sys.stdin)["products"]; assert items; print(items[0]["id"])' <<< "$catalog")
 printf 'PASS: storefront catalog is reachable\n'
 
-api_url=http://api.backend.svc.cluster.local:8080
+api_url=http://api.backend.svc.cluster.local.:8080
 check_frontend_http() {
   local path=$1 expected=$2 response
   response=$(k -n frontend exec deploy/web -- wget -T 5 -S -O /dev/null "$api_url$path" 2>&1 || true)
@@ -30,10 +30,17 @@ check_frontend_http() {
 check_frontend_http /products 200
 check_frontend_http /admin 403
 
+admin_result=$(curl -sS --max-time 8 --write-out '\n%{http_code}' "$shop_url/admin")
+if [[ "${admin_result##*$'\n'}" != 403 ]] || ! python3 -c 'import json,sys; response=json.load(sys.stdin); assert response["status"]==403 and response["error"]=="Forbidden"' <<< "${admin_result%$'\n'*}"; then
+  printf 'Expected the public /admin endpoint to return HTTP 403 and a JSON error.\n' >&2
+  exit 1
+fi
+printf 'PASS: public /admin returns a JSON denial with HTTP 403\n'
+
 k -n dev exec -i deploy/test-client -- python3 - <<'PY'
 import socket
 
-for host, port in [("api.backend.svc.cluster.local", 8080), ("redis.data.svc.cluster.local", 6379)]:
+for host, port in [("api.backend.svc.cluster.local.", 8080), ("redis.data.svc.cluster.local.", 6379)]:
     ip = socket.gethostbyname(host)
     try:
         with socket.create_connection((ip, port), timeout=3):
@@ -60,7 +67,7 @@ printf 'PASS: checkout returned HTTP 201 and Redis stored the mock order\n'
 k -n backend exec -i deploy/api -- python3 - <<'PY'
 import socket
 
-host = "other.randomshop.test"
+host = "other.randomshop.test."
 ip = socket.gethostbyname(host)
 assert ip == "198.18.42.3", f"Unexpected DNS result: {ip}"
 try:

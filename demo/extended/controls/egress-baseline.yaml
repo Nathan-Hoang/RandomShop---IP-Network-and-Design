@@ -1,0 +1,12 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: mock-endpoint-egress
+  namespace: randomshop-controls
+spec:
+  endpointSelector:
+    matchLabels: {app: egress-probe}
+  egress:
+    - toCIDR: [198.18.43.2/32, 198.18.43.3/32]
+      toPorts:
+        - ports: [{port: '443', protocol: TCP}]

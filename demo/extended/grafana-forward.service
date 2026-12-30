@@ -1,0 +1,12 @@
+[Unit]
+Description=RandomShop demo Grafana loopback port forward
+After=k3s.service
+Wants=k3s.service
+
+[Service]
+ExecStart=/usr/local/bin/k3s kubectl -n randomshop-demo port-forward --address 127.0.0.1 svc/extended-grafana 13000:3000
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

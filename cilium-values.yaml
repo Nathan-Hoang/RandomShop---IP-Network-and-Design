@@ -1,8 +1,10 @@
-kubeProxyReplacement: false
+kubeProxyReplacement: true
 routingMode: tunnel
 tunnelProtocol: vxlan
 enableIPv4Masquerade: true
 l7Proxy: true
+envoyConfig:
+  enabled: true
 operator:
   replicas: 1
 ipam:
